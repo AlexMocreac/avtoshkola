@@ -130,6 +130,15 @@ final class Auth
         return $user;
     }
 
+    public static function requireFinanceAccess(): User
+    {
+        $user = self::requireLogin();
+        if (!$user->canUseFinance()) {
+            self::deny($user, 'Раздел финансов доступен директору и заместителю директора.');
+        }
+        return $user;
+    }
+
     private static function deny(User $user, string $message): never
     {
         if (($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '') === 'XMLHttpRequest') {

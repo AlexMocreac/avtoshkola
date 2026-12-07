@@ -270,6 +270,11 @@ final class User
 
     public function canManageKassas(): bool
     {
+        return $this->canUseFinance();
+    }
+
+    public function canUseFinance(): bool
+    {
         return in_array($this->role, [self::ROLE_DEPUTY_DIRECTOR, self::ROLE_DIRECTOR], true);
     }
 

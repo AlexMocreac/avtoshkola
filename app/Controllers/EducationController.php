@@ -660,8 +660,7 @@ final class EducationController
         Csrf::enforce();
         $this->studentOrFail((int) $id, $user);
         try {
-            EducationFinance::linkLegacySaleToContract((int) $id, (int) $saleId, (int) ($_POST['contract_id'] ?? 0));
-            ActivityLog::record('student.sale_linked', 'Продажа привязана к договору', $user, [User::find((int) $id)], 'contract', (int) $_POST['contract_id'], ['sale_id' => (int) $saleId]);
+            EducationFinance::linkLegacySaleToContract((int) $id, (int) $saleId, (int) ($_POST['contract_id'] ?? 0), $user);
             Flash::set('success', 'Продажа привязана к договору.');
         } catch (RuntimeException $exception) {
             Flash::set('error', $exception->getMessage());
@@ -685,8 +684,7 @@ final class EducationController
         Csrf::enforce();
         $this->studentOrFail((int) $id, $user);
         try {
-            EducationFinance::changeUnpaidSale((int) $id, (int) $saleId, $delete ? null : $_POST);
-            ActivityLog::record($delete ? 'student.sale_deleted' : 'student.sale_updated', $delete ? 'Продажа удалена' : 'Продажа обновлена', $user, [User::find((int) $id)], 'user', (int) $id, ['name' => 'Продажа №' . $saleId, 'role_key' => User::ROLE_STUDENT]);
+            EducationFinance::changeUnpaidSale((int) $id, (int) $saleId, $delete ? null : $_POST, $user);
             Flash::set('success', $delete ? 'Продажа удалена.' : 'Продажа обновлена.');
         } catch (RuntimeException $exception) {
             Flash::set('error', $exception->getMessage());

@@ -311,7 +311,7 @@ final class ActivityLog
             return '/education/classes/' . $id;
         }
         if ($type === 'kassa') {
-            return '/education/kassas';
+            return '/finance/accounts';
         }
         if ($type === 'service') {
             return '/education/services';

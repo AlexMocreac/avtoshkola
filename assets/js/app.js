@@ -584,6 +584,12 @@
     }
 
     applySidebarForViewport();
+    const activeFinanceLink = qs('.nav-group__items--finance [aria-current="page"]');
+    const financeNav = activeFinanceLink?.closest('.sidebar__nav');
+    if (financeNav) {
+        const hiddenHeight = activeFinanceLink.getBoundingClientRect().bottom - financeNav.getBoundingClientRect().bottom;
+        if (hiddenHeight > 0) financeNav.scrollTop += hiddenHeight + 8;
+    }
     sidebarCollapse?.addEventListener('click', () => {
         shell.classList.toggle('is-collapsed');
         try {

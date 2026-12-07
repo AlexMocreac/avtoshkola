@@ -116,6 +116,24 @@ function is_active_route(string $prefix): bool
     return $path === $prefix || ($prefix !== '/' && str_starts_with($path, rtrim($prefix, '/') . '/'));
 }
 
+function finance_sections(): array
+{
+    return [
+        'sales' => ['Продажи', 'trend'],
+        'payments' => ['Внесенные оплаты', 'receipt'],
+        'planned-payments' => ['Планируемые оплаты', 'calendar'],
+        'debts' => ['Задолженности по оплате', 'clock'],
+        'bank-statements' => ['Банковские выписки', 'bank'],
+        'staff-settlements' => ['Расчеты с сотрудниками', 'users'],
+        'staff-history' => ['История расчетов с сотрудниками', 'history'],
+        'operations' => ['Финансовые операции', 'repeat'],
+        'sale-changes' => ['Изменения продаж', 'activity'],
+        'accounts' => ['Кассы и счета', 'wallet'],
+        'payment-categories' => ['Статьи платежей', 'tag'],
+        'piecework-rates' => ['Ставки сдельной оплаты', 'percent'],
+    ];
+}
+
 function brand_symbol(): string
 {
     return '<svg class="brand-symbol" viewBox="0 0 40 40" fill="none" aria-hidden="true">'
@@ -168,6 +186,13 @@ function icon(string $name, int $size = 20): string
         'upload' => '<path d="M12 16V4M7 9l5-5 5 5"/><path d="M5 20h14"/>',
         'paperclip' => '<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
         'download' => '<path d="M12 3v12M7 10l5 5 5-5"/><path d="M5 21h14"/>',
+        'wallet' => '<path d="M20 8V6a2 2 0 0 0-2-2H5a2 2 0 0 0 0 4h15a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6"/><path d="M22 12h-5a2 2 0 0 0 0 4h5"/>',
+        'bank' => '<path d="m3 8 9-5 9 5v2H3V8ZM4 21h16M6 13v5m6-5v5m6-5v5"/>',
+        'trend' => '<path d="m3 17 6-6 4 4 7-7m-5 0h5v5"/>',
+        'receipt' => '<path d="M5 3h14v18l-3-2-4 2-4-2-3 2V3Zm3 5h8m-8 4h8m-8 4h4"/>',
+        'history' => '<path d="M3 12a9 9 0 1 1 2.6 6.4M3 5v7h7m2-5v5l3 2"/>',
+        'tag' => '<path d="M3 4v7l9 9a2 2 0 0 0 3 0l5-5a2 2 0 0 0 0-3l-9-8H3Z"/><circle cx="7.5" cy="8.5" r="1"/>',
+        'percent' => '<circle cx="6.5" cy="6.5" r="2.5"/><circle cx="17.5" cy="17.5" r="2.5"/><path d="m5 19 14-14"/>',
     ];
     $body = $paths[$name] ?? $paths['grid'];
     return '<svg class="icon" width="' . $size . '" height="' . $size . '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' . $body . '</svg>';

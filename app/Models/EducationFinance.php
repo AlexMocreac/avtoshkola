@@ -20,31 +20,41 @@ final class EducationFinance
         )->fetchAll();
     }
 
-    public static function saveKassa(array $data, int $userId, ?int $id = null): int
+    public static function saveKassa(array $data, int $userId, ?int $id = null, ?string $kind = null): int
     {
         $name = trim((string) ($data['name'] ?? ''));
-        if (mb_strlen($name) < 2) {
-            throw new RuntimeException('Укажите название кассы.');
+        if (mb_strlen($name) < 2 || mb_strlen($name) > 120) {
+            throw new RuntimeException('Название кассы должно содержать от 2 до 120 символов.');
+        }
+        $description = self::nullable($data['description'] ?? null);
+        if (mb_strlen($description ?? '') > 255) {
+            throw new RuntimeException('Описание кассы должно содержать не более 255 символов.');
         }
         $status = (string) ($data['status'] ?? 'active');
         $payload = [
             'name' => $name,
-            'description' => self::nullable($data['description'] ?? null),
+            'description' => $description,
             'status' => in_array($status, ['active', 'inactive'], true) ? $status : 'active',
             'updated_by' => $userId,
         ];
         if ($id) {
+            $kindUpdate = '';
+            if ($kind !== null) {
+                $kindUpdate = ', kind = :kind';
+                $payload['kind'] = $kind;
+            }
             $stmt = Database::connection()->prepare(
-                'UPDATE kassas SET name = :name, description = :description, status = :status, updated_by = :updated_by WHERE id = :id'
+                'UPDATE kassas SET name = :name, description = :description, status = :status, updated_by = :updated_by'
+                . $kindUpdate . ' WHERE id = :id'
             );
             $stmt->execute($payload + ['id' => $id]);
             return $id;
         }
         $stmt = Database::connection()->prepare(
-            'INSERT INTO kassas (name, description, status, created_by, updated_by)
-             VALUES (:name, :description, :status, :created_by, :updated_by)'
+            'INSERT INTO kassas (name, description, status, created_by, updated_by, kind)
+             VALUES (:name, :description, :status, :created_by, :updated_by, :kind)'
         );
-        $stmt->execute($payload + ['created_by' => $userId]);
+        $stmt->execute($payload + ['created_by' => $userId, 'kind' => $kind ?? 'cash']);
         return (int) Database::connection()->lastInsertId();
     }
 
@@ -228,21 +238,28 @@ final class EducationFinance
         return (int) Database::connection()->lastInsertId();
     }
 
-    public static function linkLegacySaleToContract(int $studentId, int $saleId, int $contractId): void
+    public static function linkLegacySaleToContract(int $studentId, int $saleId, int $contractId, ?User $actor = null): void
     {
         $pdo = Database::connection();
         $ownsTransaction = !$pdo->inTransaction();
         if ($ownsTransaction) $pdo->beginTransaction(); else $pdo->exec('SAVEPOINT link_legacy_sale');
         try {
-            $check = $pdo->prepare('SELECT id FROM crm_contracts WHERE id = ? AND student_id = ? AND deleted_at IS NULL');
+            $check = $pdo->prepare('SELECT contract_number FROM crm_contracts WHERE id = ? AND student_id = ? AND deleted_at IS NULL');
             $check->execute([$contractId, $studentId]);
-            if (!$check->fetchColumn()) throw new RuntimeException('Выберите договор этого курсанта.');
-            $sale = $pdo->prepare('SELECT id, contract_id FROM student_sales WHERE id = ? AND student_id = ? AND status = "active" FOR UPDATE');
+            $contractNumber = $check->fetchColumn();
+            if ($contractNumber === false) throw new RuntimeException('Выберите договор этого курсанта.');
+            $sale = $pdo->prepare('SELECT id, contract_id, sold_on, service_name FROM student_sales WHERE id = ? AND student_id = ? AND status = "active" FOR UPDATE');
             $sale->execute([$saleId, $studentId]);
             $row = $sale->fetch();
             if (!$row || $row['contract_id'] !== null) throw new RuntimeException('Продажа не найдена или уже привязана к договору.');
             $pdo->prepare('UPDATE student_sales SET contract_id = ? WHERE id = ?')->execute([$contractId, $saleId]);
             $pdo->prepare('UPDATE student_payments SET contract_id = ? WHERE sale_id = ? AND student_id = ?')->execute([$contractId, $saleId, $studentId]);
+            if ($actor) {
+                ActivityLog::record('student.sale_linked', 'Продажа привязана к договору', $actor, [$studentId], 'contract', $contractId, [
+                    'sale_id' => $saleId, 'student_id' => $studentId, 'service_name' => $row['service_name'], 'sold_on' => $row['sold_on'],
+                    'changes' => [['field' => 'Договор', 'from' => '—', 'to' => '№' . $contractNumber]],
+                ]);
+            }
             if ($ownsTransaction) $pdo->commit(); else $pdo->exec('RELEASE SAVEPOINT link_legacy_sale');
         } catch (\Throwable $exception) {
             if ($ownsTransaction) $pdo->rollBack(); else $pdo->exec('ROLLBACK TO SAVEPOINT link_legacy_sale');
@@ -250,16 +267,18 @@ final class EducationFinance
         }
     }
 
-    public static function changeUnpaidSale(int $studentId, int $saleId, ?array $data): void
+    public static function changeUnpaidSale(?int $studentId, int $saleId, ?array $data, ?User $actor = null): void
     {
         $pdo = Database::connection();
         $ownsTransaction = !$pdo->inTransaction();
         if ($ownsTransaction) { $pdo->beginTransaction(); } else { $pdo->exec('SAVEPOINT change_sale'); }
         try {
-            $stmt = $pdo->prepare('SELECT * FROM student_sales WHERE id = ? AND student_id = ? AND status = "active" FOR UPDATE');
-            $stmt->execute([$saleId, $studentId]);
+            $studentScope = $studentId === null ? '' : ' AND student_id = ?';
+            $stmt = $pdo->prepare('SELECT * FROM student_sales WHERE id = ? AND status = "active"' . $studentScope . ' FOR UPDATE');
+            $stmt->execute($studentId === null ? [$saleId] : [$saleId, $studentId]);
             $sale = $stmt->fetch();
             if (!$sale) { throw new RuntimeException('Продажа не найдена.'); }
+            $studentId = (int) $sale['student_id'];
             $stmt = $pdo->prepare('SELECT COUNT(*) FROM student_payments WHERE sale_id = ?');
             $stmt->execute([$saleId]);
             if ((int) $stmt->fetchColumn() > 0) { throw new RuntimeException('Продажу с оплатами нельзя изменить или удалить.'); }
@@ -278,6 +297,7 @@ final class EducationFinance
                 }
                 $stmt = $pdo->prepare('UPDATE student_sales SET status = "cancelled" WHERE id = ?');
                 $stmt->execute([$saleId]);
+                $changes = [['field' => 'Статус', 'from' => 'Действует', 'to' => 'Отменена']];
             } else {
                 $amount = self::money($data['amount'] ?? null);
                 $date = self::date($data['sold_on'] ?? null);
@@ -285,8 +305,32 @@ final class EducationFinance
                 $details = json_decode($sale['service_data'] ?? '', true) ?: [];
                 $service = $sale['service_id'] ? self::service((int) $sale['service_id']) : null;
                 if (!empty($details['no_discounts']) && $service && (float) $amount < (float) $service['price']) { throw new RuntimeException('Для этой услуги скидки запрещены.'); }
+                if ((float) $amount < Finance::scheduledTotal($saleId)) {
+                    throw new RuntimeException('Сумма продажи меньше суммы взносов. Сначала измените график оплат.');
+                }
+                $notes = self::nullable($data['notes'] ?? null);
+                if (mb_strlen($notes ?? '') > 5000) { throw new RuntimeException('Примечание должно содержать не более 5000 символов.'); }
                 $stmt = $pdo->prepare('UPDATE student_sales SET amount = ?, sold_on = ?, notes = ? WHERE id = ?');
-                $stmt->execute([$amount, $date, self::nullable($data['notes'] ?? null), $saleId]);
+                $stmt->execute([$amount, $date, $notes, $saleId]);
+                $changes = ActivityLog::changes($sale, ['amount' => $amount, 'sold_on' => $date, 'notes' => $notes], [
+                    'amount' => 'Сумма', 'sold_on' => 'Дата продажи', 'notes' => 'Примечание',
+                ]);
+                foreach ($changes as &$change) {
+                    foreach (['from', 'to'] as $side) {
+                        if (mb_strlen($change[$side]) > 800) {
+                            $change[$side] = mb_substr($change[$side], 0, 800) . '…';
+                        }
+                    }
+                }
+                unset($change);
+            }
+            if ($actor) {
+                ActivityLog::record($data === null ? 'student.sale_deleted' : 'student.sale_updated',
+                    $data === null ? 'Продажа удалена' : 'Продажа обновлена', $actor, [$studentId], 'user', $studentId, [
+                        'name' => 'Продажа №' . $saleId, 'role_key' => User::ROLE_STUDENT, 'sale_id' => $saleId,
+                        'student_id' => $studentId, 'service_name' => $sale['service_name'], 'sold_on' => $sale['sold_on'], 'changes' => $changes,
+                    ]
+                );
             }
             if ($ownsTransaction) { $pdo->commit(); } else { $pdo->exec('RELEASE SAVEPOINT change_sale'); }
         } catch (\Throwable $exception) {

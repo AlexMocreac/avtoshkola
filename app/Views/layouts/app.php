@@ -20,7 +20,6 @@ $educationRoutes = ['/education/classes', '/education/students'];
 if ($currentUser->canManageEducation()) {
     array_push($educationRoutes, '/education/programs', '/education/checkpoints', '/education/balance-types', '/education/services');
 }
-if ($currentUser->canManageKassas()) $educationRoutes[] = '/education/kassas';
 $navGroupActive = static fn (array $routes): bool => (bool) array_filter($routes, 'is_active_route');
 ?>
 <!doctype html>
@@ -152,12 +151,25 @@ $navGroupActive = static fn (array $routes): bool => (bool) array_filter($routes
                             <span class="nav-item__label">Услуги</span>
                         </a>
                     <?php endif; ?>
-                    <?php if ($currentUser->canManageKassas()): ?>
-                        <a class="nav-item <?= is_active_route('/education/kassas') ? 'is-active' : '' ?>" href="<?= e(url('/education/kassas')) ?>">
-                            <span class="nav-item__icon"><?= icon('grid') ?></span>
-                            <span class="nav-item__label">Кассы</span>
-                        </a>
-                    <?php endif; ?>
+                        </div>
+                    </details>
+                <?php endif; ?>
+                <?php if ($currentUser->canUseFinance()): ?>
+                    <details class="nav-group" <?= $navGroupActive(['/finance', '/education/kassas']) ? 'open' : '' ?>>
+                        <summary class="nav-group__heading">
+                            <span class="nav-group__icon"><?= icon('wallet') ?></span>
+                            <span class="nav-group__title">Финансы</span>
+                            <span class="nav-group__arrow"><?= icon('chevron-right', 16) ?></span>
+                        </summary>
+                        <div class="nav-group__items nav-group__items--finance">
+                            <?php foreach (finance_sections() as $section => [$label, $sectionIcon]): ?>
+                                <?php $route = '/finance/' . $section;
+                                $active = is_active_route($route) || ($section === 'accounts' && is_active_route('/education/kassas')); ?>
+                                <a class="nav-item <?= $active ? 'is-active' : '' ?>" href="<?= e(url($route)) ?>" title="<?= e($label) ?>" <?= $active ? 'aria-current="page"' : '' ?>>
+                                    <span class="nav-item__icon"><?= icon($sectionIcon, 18) ?></span>
+                                    <span class="nav-item__label"><?= e($label) ?></span>
+                                </a>
+                            <?php endforeach; ?>
                         </div>
                     </details>
                 <?php endif; ?>

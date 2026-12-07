@@ -11,6 +11,7 @@ use App\Controllers\EducationController;
 use App\Controllers\EducationCatalogController;
 use App\Controllers\EducationFinanceController;
 use App\Controllers\EventController;
+use App\Controllers\FinanceController;
 use App\Controllers\LeadController;
 use App\Controllers\TaskController;
 use App\Controllers\UserController;
@@ -112,9 +113,15 @@ $router->get('/education/balance-types', [EducationCatalogController::class, 'ba
 $router->post('/education/balance-types', [EducationCatalogController::class, 'createBalanceType']);
 $router->post('/education/balance-types/{id}/move', [EducationCatalogController::class, 'moveBalanceType']);
 $router->post('/education/balance-types/{id}/update', [EducationCatalogController::class, 'updateBalanceType']);
-$router->get('/education/kassas', [EducationFinanceController::class, 'kassas']);
-$router->post('/education/kassas', [EducationFinanceController::class, 'createKassa']);
-$router->post('/education/kassas/{id}/update', [EducationFinanceController::class, 'updateKassa']);
+$router->get('/education/kassas', static function (): void {
+    (new FinanceController())->index('accounts');
+});
+$router->post('/education/kassas', static function (): void {
+    (new FinanceController())->save('accounts');
+});
+$router->post('/education/kassas/{id}/update', static function (string $id): void {
+    (new FinanceController())->save('accounts', $id);
+});
 $router->get('/education/services', [EducationFinanceController::class, 'services']);
 $router->post('/education/services/folders', [EducationFinanceController::class, 'createServiceFolder']);
 $router->post('/education/services/folders/{id}/move', [EducationFinanceController::class, 'moveServiceFolder']);
@@ -122,6 +129,14 @@ $router->post('/education/services/{id}/move', [EducationFinanceController::clas
 $router->post('/education/services', [EducationFinanceController::class, 'createService']);
 $router->post('/education/services/{id}/update', [EducationFinanceController::class, 'updateService']);
 $router->get('/calendar', [CalendarController::class, 'index']);
+
+$router->get('/finance', static function (): void {
+    Auth::requireFinanceAccess();
+    Response::redirect('/finance/sales');
+});
+$router->get('/finance/{section}', [FinanceController::class, 'index']);
+$router->post('/finance/{section}', [FinanceController::class, 'save']);
+$router->post('/finance/{section}/{id}', [FinanceController::class, 'save']);
 
 $router->get('/users', [UserController::class, 'index']);
 $router->get('/students', [UserController::class, 'students']);
