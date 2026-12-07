@@ -12,11 +12,24 @@ use App\Core\View;
 use App\Models\EducationFinance;
 use App\Models\Finance;
 use App\Models\FinanceReports;
+use App\Models\StudentProfile;
+use App\Models\StudyClass;
+use DateTimeImmutable;
 use PDOException;
 use RuntimeException;
 
 final class FinanceController
 {
+    private const SALES_PERIODS = [
+        '' => 'За всё время',
+        'today' => 'За сегодня',
+        'week' => 'С начала недели',
+        'month' => 'С начала месяца',
+        'quarter' => 'С начала квартала',
+        'year' => 'С начала года',
+        'custom' => 'Произвольный период',
+    ];
+
     public function index(string $section): void
     {
         $user = Auth::requireFinanceAccess();
@@ -46,7 +59,8 @@ final class FinanceController
             default => [],
         };
         $dateLabel = match ($section) {
-            'sales', 'debts' => 'Дата продажи',
+            'sales' => 'Период продаж',
+            'debts' => 'Дата продажи',
             'payments' => 'Дата оплаты',
             'planned-payments' => 'Срок оплаты',
             'bank-statements' => 'Период выписки',
@@ -70,8 +84,19 @@ final class FinanceController
             'sale' => $supportsSaleFilter ? self::id(self::query('sale')) ?? '' : '',
             'page' => self::id(self::query('page')) ?? 1,
         ];
+        if ($section === 'sales') {
+            $period = self::query('period');
+            if (!isset($_GET['period']) || !isset(self::SALES_PERIODS[$period])) {
+                $period = $filters['date_from'] !== '' || $filters['date_to'] !== '' ? 'custom' : '';
+            }
+            $filters['period'] = $period;
+            if ($period !== 'custom') {
+                $filters['date_from'] = '';
+                $filters['date_to'] = '';
+            }
+        }
         $report = match ($section) {
-            'sales' => FinanceReports::sales($filters),
+            'sales' => FinanceReports::sales(self::salesDateRange($filters)),
             'payments' => FinanceReports::payments($filters),
             'planned-payments' => FinanceReports::installments($filters),
             'debts' => FinanceReports::sales($filters, true),
@@ -108,6 +133,7 @@ final class FinanceController
             'sectionIcon' => $sections[$section][1],
             'filters' => $filters,
             'dateLabel' => $dateLabel,
+            'salesPeriods' => $section === 'sales' ? self::SALES_PERIODS : [],
             'typeOptions' => $types,
             'statusOptions' => $statuses,
             'hasAccountFilter' => $hasAccountFilter,
@@ -119,6 +145,44 @@ final class FinanceController
             'openAccount' => $openAccount,
             'recentOperations' => $recentOperations,
         ]);
+    }
+
+    public function saleProfile(string $key): void
+    {
+        $user = Auth::requireFinanceAccess();
+        $saleId = self::id($key);
+        $studentId = $saleId === null ? null : FinanceReports::saleStudentId($saleId);
+        if ($studentId === null) {
+            Response::json(['ok' => false, 'message' => 'Продажа не найдена.'], 404);
+        }
+        if (!$user->canViewStudent($studentId)) {
+            Response::json(['ok' => false, 'message' => 'Карточка курсанта недоступна.'], 403);
+        }
+        $student = StudentProfile::find($studentId);
+        if ($student === null) {
+            Response::json(['ok' => false, 'message' => 'Курсант не найден.'], 404);
+        }
+
+        header('Content-Type: text/html; charset=utf-8');
+        header('Cache-Control: no-store');
+        View::render('finance/_sale_profile_details', [
+            'student' => $student,
+            'class' => StudyClass::currentForStudent($studentId),
+        ], null);
+    }
+
+    public function saleSettlements(string $key): void
+    {
+        Auth::requireFinanceAccess();
+        $id = self::id($key);
+        $settlements = $id === null ? null : FinanceReports::saleSettlements($id);
+        if ($settlements === null) {
+            Response::json(['ok' => false, 'message' => 'Продажа не найдена.'], 404);
+        }
+
+        header('Content-Type: text/html; charset=utf-8');
+        header('Cache-Control: no-store');
+        View::render('finance/_sale_settlement_details', $settlements, null);
     }
 
     public function save(string $section, ?string $key = null): void
@@ -183,6 +247,28 @@ final class FinanceController
             Response::json(['ok' => true, 'redirect' => url($destination)]);
         }
         Response::redirect($destination);
+    }
+
+    private static function salesDateRange(array $filters): array
+    {
+        $period = $filters['period'];
+        if ($period === '' || $period === 'custom') {
+            return $filters;
+        }
+
+        $today = new DateTimeImmutable('today');
+        $year = (int) $today->format('Y');
+        $quarterStartMonth = 1 + 3 * intdiv((int) $today->format('n') - 1, 3);
+        $start = match ($period) {
+            'today' => $today,
+            'week' => $today->modify('monday this week'),
+            'month' => $today->modify('first day of this month'),
+            'quarter' => $today->setDate($year, $quarterStartMonth, 1),
+            'year' => $today->setDate($year, 1, 1),
+        };
+        $filters['date_from'] = $start->format('Y-m-d');
+        $filters['date_to'] = $today->format('Y-m-d');
+        return $filters;
     }
 
     private static function query(string $key): string

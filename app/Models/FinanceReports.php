@@ -37,6 +37,20 @@ final class FinanceReports
         LEFT JOIN student_classes class ON class.id = enrollment.class_id
         SQL;
 
+    private const PAYMENT_ROWS = <<<'SQL'
+        SELECT p.id, p.student_id, p.sale_id, p.kassa_id, p.paid_on, p.amount AS signed_amount, p.notes,
+               CONCAT_WS(' ', student.last_name, student.first_name, student.middle_name) AS student_name,
+               CONCAT_WS(' ', acceptor.last_name, acceptor.first_name) AS actor_name,
+               s.service_name, k.name AS account_name, c.id AS contract_id, c.contract_number, c.counterparty,
+               CASE WHEN p.amount < 0 THEN 'refund' ELSE 'payment' END AS kind
+        FROM student_payments p
+        JOIN users student ON student.id = p.student_id
+        JOIN users acceptor ON acceptor.id = p.accepted_by
+        JOIN kassas k ON k.id = p.kassa_id
+        LEFT JOIN student_sales s ON s.id = p.sale_id
+        LEFT JOIN crm_contracts c ON c.id = COALESCE(p.contract_id, s.contract_id)
+        SQL;
+
     // Each posting source appears once. Bank statement totals are reconciliation data.
     private const LEDGER = <<<'SQL'
         SELECT p.id, p.kassa_id, p.paid_on AS occurred_at, p.amount AS signed_amount,
@@ -114,25 +128,86 @@ final class FinanceReports
 
     public static function payments(array $filters): array
     {
-        $sql = <<<'SQL'
-            SELECT p.id, p.student_id, p.sale_id, p.kassa_id, p.paid_on, p.amount AS signed_amount, p.notes,
-                   CONCAT_WS(' ', student.last_name, student.first_name, student.middle_name) AS student_name,
-                   CONCAT_WS(' ', acceptor.last_name, acceptor.first_name) AS actor_name,
-                   s.service_name, k.name AS account_name, c.id AS contract_id, c.contract_number, c.counterparty,
-                   CASE WHEN p.amount < 0 THEN 'refund' ELSE 'payment' END AS kind
-            FROM student_payments p
-            JOIN users student ON student.id = p.student_id
-            JOIN users acceptor ON acceptor.id = p.accepted_by
-            JOIN kassas k ON k.id = p.kassa_id
-            LEFT JOIN student_sales s ON s.id = p.sale_id
-            LEFT JOIN crm_contracts c ON c.id = COALESCE(p.contract_id, s.contract_id)
-            SQL;
-        return self::paginate($sql, $filters, ['student_name', 'service_name', 'contract_number', 'counterparty', 'actor_name', 'account_name', 'notes'],
+        return self::paginate(self::PAYMENT_ROWS, $filters, ['student_name', 'service_name', 'contract_number', 'counterparty', 'actor_name', 'account_name', 'notes'],
             'paid_on DESC, id DESC', summary: self::CASH_TOTALS, date: 'paid_on', exact: ['account' => 'kassa_id', 'type' => 'kind', 'sale' => 'sale_id']
         );
     }
 
     public static function installments(array $filters): array
+    {
+        return self::paginate(self::installmentQuery(), $filters, ['student_name', 'service_name', 'contract_number', 'group_number', 'notes'],
+            "(report_status = 'cancelled') ASC, due_on ASC, id ASC",
+            summary: ['planned' => "SUM(CASE WHEN status = 'active' THEN amount ELSE 0 END)", 'open' => 'SUM(remaining)',
+                'overdue' => "SUM(CASE WHEN report_status = 'overdue' THEN remaining ELSE 0 END)"],
+            date: 'due_on', exact: ['status' => 'report_status', 'sale' => 'sale_id'], params: [date('Y-m-d')]
+        );
+    }
+
+    public static function saleStudentId(int $saleId): ?int
+    {
+        $statement = Database::connection()->prepare('SELECT student_id FROM student_sales WHERE id = ?');
+        $statement->execute([$saleId]);
+        $studentId = $statement->fetchColumn();
+        return $studentId === false ? null : (int) $studentId;
+    }
+
+    public static function saleSettlements(int $saleId): ?array
+    {
+        $pdo = Database::connection();
+        $ownsTransaction = !$pdo->inTransaction();
+        if ($ownsTransaction) {
+            // Keep the payment list and installment balances on the same snapshot.
+            $pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
+            $pdo->beginTransaction();
+        }
+
+        try {
+            $statement = $pdo->prepare(<<<'SQL'
+                SELECT s.id, s.sold_on, s.service_name, s.amount, s.status, s.notes, c.contract_number,
+                       CONCAT_WS(' ', student.last_name, student.first_name, student.middle_name) AS student_name,
+                       CONCAT_WS(' ', seller.last_name, seller.first_name) AS seller_name
+                FROM student_sales s
+                JOIN users student ON student.id = s.student_id
+                JOIN users seller ON seller.id = s.sold_by
+                LEFT JOIN crm_contracts c ON c.id = s.contract_id
+                WHERE s.id = ?
+                SQL);
+            $statement->execute([$saleId]);
+            $sale = $statement->fetch();
+            if (!$sale) {
+                return null;
+            }
+
+            $statement = $pdo->prepare(self::PAYMENT_ROWS . ' WHERE p.sale_id = ? ORDER BY p.paid_on DESC, p.id DESC');
+            $statement->execute([$saleId]);
+            $payments = $statement->fetchAll();
+
+            $statement = $pdo->prepare(self::installmentQuery() . " WHERE plan.sale_id = ? AND plan.status = 'active' ORDER BY due_on, id");
+            $statement->execute([date('Y-m-d'), $saleId]);
+            $installments = $statement->fetchAll();
+
+            $paidTotal = array_sum(array_column($payments, 'signed_amount'));
+            $chargedTotal = $sale['status'] === 'active' ? (float) $sale['amount'] : 0;
+            $overdue = array_filter($installments, static fn (array $item): bool => $item['report_status'] === 'overdue');
+            return [
+                'sale' => $sale,
+                'payments' => $payments,
+                'installments' => $installments,
+                'totals' => [
+                    'charged' => $chargedTotal,
+                    'paid' => $paidTotal,
+                    'debt' => $sale['status'] === 'active' ? max(0, $chargedTotal - $paidTotal) : 0,
+                    'overdue' => array_sum(array_column($overdue, 'remaining')),
+                ],
+            ];
+        } finally {
+            if ($ownsTransaction) {
+                $pdo->rollBack();
+            }
+        }
+    }
+
+    private static function installmentQuery(): string
     {
         $base = <<<'SQL'
             SELECT i.*, s.student_id, s.service_name, c.id AS contract_id, c.contract_number, class.group_number,
@@ -148,19 +223,13 @@ final class FinanceReports
             LEFT JOIN crm_contracts c ON c.id = s.contract_id
             SQL;
         $base .= "\n" . self::SALE_PAYMENT_TOTALS . "\n" . self::STUDENT_GROUP;
-        $sql = <<<SQL
+        return <<<SQL
             SELECT plan.*,
                    CASE WHEN status = 'cancelled' THEN 0 ELSE amount - applied_amount END AS remaining,
                    CASE WHEN status = 'cancelled' THEN 'cancelled' WHEN applied_amount >= amount THEN 'paid'
                         WHEN due_on < ? THEN 'overdue' ELSE 'open' END AS report_status
             FROM ({$base}) plan
             SQL;
-        return self::paginate($sql, $filters, ['student_name', 'service_name', 'contract_number', 'group_number', 'notes'],
-            "(report_status = 'cancelled') ASC, due_on ASC, id ASC",
-            summary: ['planned' => "SUM(CASE WHEN status = 'active' THEN amount ELSE 0 END)", 'open' => 'SUM(remaining)',
-                'overdue' => "SUM(CASE WHEN report_status = 'overdue' THEN remaining ELSE 0 END)"],
-            date: 'due_on', exact: ['status' => 'report_status', 'sale' => 'sale_id'], params: [date('Y-m-d')]
-        );
     }
 
     public static function planSales(?int $saleId = null): array

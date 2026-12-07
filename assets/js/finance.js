@@ -1,6 +1,97 @@
 (() => {
     'use strict';
 
+    function setupSales(register) {
+        const period = register.querySelector('[data-finance-sales-period]');
+        const dates = register.querySelector('[data-finance-sales-dates]');
+        const profile = register.querySelector('[data-finance-sale-profile]');
+        const settlements = register.querySelector('[data-finance-sale-settlements]');
+        let selected = null;
+
+        function syncDates() {
+            const custom = period.value === 'custom';
+            dates.hidden = !custom;
+            dates.disabled = !custom;
+        }
+
+        function syncSelection() {
+            selected?.closest('tr').classList.remove('is-selected');
+            selected = register.querySelector('[data-finance-sale-select]:checked');
+            selected?.closest('tr').classList.add('is-selected');
+            profile.disabled = !selected;
+            settlements.disabled = !selected;
+        }
+
+        function setupSaleDialog(button, urlKey, loadingMessage, errorMessage) {
+            const dialog = document.getElementById(button.dataset.dialogOpen);
+            const status = dialog.querySelector('[data-finance-sale-dialog-status]');
+            const details = dialog.querySelector('[data-finance-sale-dialog-details]');
+            let activeRequest = null;
+
+            button.addEventListener('click', async () => {
+                if (!selected) return;
+                activeRequest?.abort();
+                const request = new AbortController();
+                activeRequest = request;
+                status.hidden = false;
+                status.textContent = loadingMessage;
+                details.replaceChildren();
+                details.setAttribute('aria-busy', 'true');
+                try {
+                    const response = await fetch(selected.dataset[urlKey], {
+                        headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                        signal: request.signal,
+                    });
+                    if (request.signal.aborted) return;
+                    if (response.redirected) {
+                        window.location.reload();
+                        return;
+                    }
+                    if (!response.ok) {
+                        const error = await response.json().catch(() => null);
+                        if (!request.signal.aborted) status.textContent = error?.message || errorMessage;
+                        return;
+                    }
+                    const html = await response.text();
+                    if (request.signal.aborted) return;
+                    details.innerHTML = html;
+                    status.hidden = true;
+                } catch (_) {
+                    if (!request.signal.aborted) status.textContent = errorMessage;
+                } finally {
+                    if (activeRequest === request) details.removeAttribute('aria-busy');
+                }
+            });
+            dialog.addEventListener('close', () => {
+                if (!dialog.open) activeRequest?.abort();
+            });
+        }
+
+        period.addEventListener('change', syncDates);
+        register.addEventListener('change', (event) => {
+            if (event.target.matches('[data-finance-sale-select]')) syncSelection();
+        });
+        register.addEventListener('click', (event) => {
+            if (event.target.closest('a, button, input, label')) return;
+            const radio = event.target.closest('[data-finance-sale-row]')?.querySelector('[data-finance-sale-select]');
+            if (!radio) return;
+            radio.focus({ preventScroll: true });
+            radio.click();
+        });
+        setupSaleDialog(profile, 'profileUrl', 'Загружаем профиль…', 'Не удалось загрузить профиль. Попробуйте еще раз.');
+        setupSaleDialog(settlements, 'settlementsUrl', 'Загружаем расчеты…', 'Не удалось загрузить расчеты. Попробуйте еще раз.');
+
+        syncDates();
+        syncSelection();
+        window.addEventListener('pageshow', () => {
+            syncDates();
+            syncSelection();
+        });
+    }
+
+    const salesRegister = document.querySelector('[data-finance-sales]');
+    if (salesRegister) setupSales(salesRegister);
+
     const dialog = document.getElementById('finance-editor');
     if (!dialog) return;
 

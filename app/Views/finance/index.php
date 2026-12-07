@@ -104,8 +104,14 @@ $rowCount = (int) $metrics['row_count'];
         </dl>
     <?php endif; ?>
 
-    <section class="panel finance-register reveal" aria-label="<?= e($pageTitle) ?>">
+    <section class="panel finance-register reveal" aria-label="<?= e($pageTitle) ?>" <?= $section === 'sales' ? 'data-finance-sales' : '' ?>>
         <?php require __DIR__ . '/_filters.php'; ?>
+        <?php if ($section === 'sales'): ?>
+            <div class="finance-sale-actions" role="group" aria-label="Действия с выбранной продажей">
+                <button class="button button--secondary" type="button" data-finance-sale-profile data-dialog-open="finance-sale-profile" aria-haspopup="dialog" disabled><?= icon('user', 17) ?> Показать профиль</button>
+                <button class="button button--primary" type="button" data-finance-sale-settlements data-dialog-open="finance-sale-settlements" aria-haspopup="dialog" disabled><?= icon('receipt', 17) ?> Расчеты</button>
+            </div>
+        <?php endif; ?>
         <?php if (!$rows): ?>
             <div class="empty-state finance-empty">
                 <span><?= icon($sectionIcon, 27) ?></span>
@@ -136,5 +142,27 @@ $rowCount = (int) $metrics['row_count'];
         <?php endif; ?>
     </section>
 
+    <?php if ($section === 'sales'): ?>
+        <?php foreach ([
+            'finance-sale-profile' => ['Профиль курсанта', 'finance-sale-profile'],
+            'finance-sale-settlements' => ['Расчеты по продаже', 'finance-settlement'],
+        ] as $dialogId => [$dialogTitle, $dialogClass]): ?>
+            <dialog class="modal <?= e($dialogClass) ?>" id="<?= e($dialogId) ?>" aria-labelledby="<?= e($dialogId) ?>-title">
+                <div class="modal__surface">
+                    <header class="modal__header">
+                        <h2 id="<?= e($dialogId) ?>-title"><?= e($dialogTitle) ?></h2>
+                        <button class="icon-button modal__close" type="button" data-dialog-close aria-label="Закрыть"><?= icon('x', 19) ?></button>
+                    </header>
+                    <div class="modal__body">
+                        <p class="finance-sale-dialog__status" data-finance-sale-dialog-status role="status"></p>
+                        <div class="<?= e($dialogClass) ?>__details" data-finance-sale-dialog-details></div>
+                    </div>
+                    <footer class="modal__footer">
+                        <button class="button button--secondary" type="button" data-dialog-close>Закрыть</button>
+                    </footer>
+                </div>
+            </dialog>
+        <?php endforeach; ?>
+    <?php endif; ?>
     <?php require __DIR__ . '/_editor.php'; ?>
 </div>

@@ -150,12 +150,23 @@ $record = static fn (array $row, string $label, array $keys): array => ['id' => 
                     break;
             }
             ?>
-            <tr>
+            <tr <?= $section === 'sales' ? 'data-finance-sale-row' : '' ?>>
                 <?php foreach (array_keys($columns) as $index => $key): ?>
                     <?php $classes = 'finance-table__' . $key . (in_array($key, $moneyColumns, true) ? ' finance-table__numeric' : ''); ?>
                     <td class="<?= e($classes) ?><?= $cells[$index] === '' ? ' finance-table__blank' : '' ?>">
                         <?php if ($columns[$key] !== ''): ?><span class="finance-table__label" aria-hidden="true"><?= e($columns[$key]) ?></span><?php endif; ?>
-                        <?= $cells[$index] ?>
+                        <?php if ($section === 'sales' && $key === 'date'): ?>
+                            <label class="finance-sale-selection">
+                                <input type="radio" name="finance_sale" value="<?= (int) $row['id'] ?>"
+                                    aria-label="<?= e('Выбрать продажу №' . $row['id'] . ' · ' . $row['student_name'] . ' · ' . $row['service_name']) ?>"
+                                    data-finance-sale-select
+                                    data-profile-url="<?= e(url('/finance/sales/' . (int) $row['id'] . '/profile')) ?>"
+                                    data-settlements-url="<?= e(url('/finance/sales/' . (int) $row['id'] . '/settlements')) ?>">
+                                <?= $cells[$index] ?>
+                            </label>
+                        <?php else: ?>
+                            <?= $cells[$index] ?>
+                        <?php endif; ?>
                     </td>
                 <?php endforeach; ?>
             </tr>

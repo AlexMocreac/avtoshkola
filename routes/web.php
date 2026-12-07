@@ -135,6 +135,8 @@ $router->get('/finance', static function (): void {
     Response::redirect('/finance/sales');
 });
 $router->get('/finance/{section}', [FinanceController::class, 'index']);
+$router->get('/finance/sales/{id}/profile', [FinanceController::class, 'saleProfile']);
+$router->get('/finance/sales/{id}/settlements', [FinanceController::class, 'saleSettlements']);
 $router->post('/finance/{section}', [FinanceController::class, 'save']);
 $router->post('/finance/{section}/{id}', [FinanceController::class, 'save']);
 

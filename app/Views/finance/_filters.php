@@ -38,9 +38,19 @@
             </select>
         </label>
     <?php endforeach; ?>
+    <?php if ($salesPeriods): ?>
+        <label class="finance-filter finance-filter--sales-period">
+            <span><?= e($dateLabel) ?></span>
+            <select name="period" data-finance-sales-period>
+                <?php foreach ($salesPeriods as $value => $title): ?>
+                    <option value="<?= e($value) ?>" <?= $filters['period'] === $value ? 'selected' : '' ?>><?= e($title) ?></option>
+                <?php endforeach; ?>
+            </select>
+        </label>
+    <?php endif; ?>
     <?php if ($dateLabel): ?>
-        <fieldset class="finance-filter-period">
-            <legend><?= e($dateLabel) ?></legend>
+        <fieldset class="finance-filter-period" <?= !$salesPeriods ? '' : 'data-finance-sales-dates' ?> <?= $salesPeriods && $filters['period'] !== 'custom' ? 'hidden disabled' : '' ?>>
+            <legend><?= e($salesPeriods ? 'Даты продаж' : $dateLabel) ?></legend>
             <label><span class="sr-only">С</span><input type="date" name="date_from" min="1000-01-01" max="9999-12-31" value="<?= e($filters['date_from']) ?>"></label>
             <span aria-hidden="true">–</span>
             <label><span class="sr-only">По</span><input type="date" name="date_to" min="1000-01-01" max="9999-12-31" value="<?= e($filters['date_to']) ?>"></label>
