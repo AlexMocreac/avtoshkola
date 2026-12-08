@@ -163,40 +163,58 @@ final class FinanceReports
 
         try {
             $statement = $pdo->prepare(<<<'SQL'
-                SELECT s.id, s.sold_on, s.service_name, s.amount, s.status, s.notes, c.contract_number,
+                SELECT s.id, s.student_id, s.sold_on, s.service_name, s.amount, s.status, s.notes, c.contract_number,
                        CONCAT_WS(' ', student.last_name, student.first_name, student.middle_name) AS student_name,
                        CONCAT_WS(' ', seller.last_name, seller.first_name) AS seller_name
                 FROM student_sales s
                 JOIN users student ON student.id = s.student_id
                 JOIN users seller ON seller.id = s.sold_by
                 LEFT JOIN crm_contracts c ON c.id = s.contract_id
-                WHERE s.id = ?
+                WHERE s.student_id = (SELECT student_id FROM student_sales WHERE id = ?)
+                ORDER BY s.sold_on DESC, s.id DESC
                 SQL);
             $statement->execute([$saleId]);
-            $sale = $statement->fetch();
-            if (!$sale) {
+            $sales = $statement->fetchAll();
+            if (!$sales) {
                 return null;
             }
+            $studentId = (int) $sales[0]['student_id'];
 
-            $statement = $pdo->prepare(self::PAYMENT_ROWS . ' WHERE p.sale_id = ? ORDER BY p.paid_on DESC, p.id DESC');
-            $statement->execute([$saleId]);
+            $statement = $pdo->prepare(self::PAYMENT_ROWS . ' WHERE p.student_id = ? AND s.student_id = p.student_id ORDER BY p.paid_on DESC, p.id DESC');
+            $statement->execute([$studentId]);
             $payments = $statement->fetchAll();
 
-            $statement = $pdo->prepare(self::installmentQuery() . " WHERE plan.sale_id = ? AND plan.status = 'active' ORDER BY due_on, id");
-            $statement->execute([date('Y-m-d'), $saleId]);
+            $statement = $pdo->prepare(self::installmentQuery() . " WHERE plan.student_id = ? AND plan.status = 'active' ORDER BY due_on, id");
+            $statement->execute([date('Y-m-d'), $studentId]);
             $installments = $statement->fetchAll();
 
-            $paidTotal = array_sum(array_column($payments, 'signed_amount'));
-            $chargedTotal = $sale['status'] === 'active' ? (float) $sale['amount'] : 0;
+            $paidBySale = [];
+            foreach ($payments as $payment) {
+                $id = $payment['sale_id'];
+                $paidBySale[$id] = ($paidBySale[$id] ?? 0) + (float) $payment['signed_amount'];
+            }
+
+            $chargedTotal = 0.0;
+            $debtTotal = 0.0;
+            foreach ($sales as $index => $sale) {
+                $paid = $paidBySale[$sale['id']] ?? 0.0;
+                $sales[$index]['paid_total'] = $paid;
+                if ($sale['status'] === 'active') {
+                    $chargedTotal += (float) $sale['amount'];
+                    $debtTotal += max(0, (float) $sale['amount'] - $paid);
+                }
+            }
+
             $overdue = array_filter($installments, static fn (array $item): bool => $item['report_status'] === 'overdue');
             return [
-                'sale' => $sale,
+                'studentName' => $sales[0]['student_name'],
+                'sales' => $sales,
                 'payments' => $payments,
                 'installments' => $installments,
                 'totals' => [
                     'charged' => $chargedTotal,
-                    'paid' => $paidTotal,
-                    'debt' => $sale['status'] === 'active' ? max(0, $chargedTotal - $paidTotal) : 0,
+                    'paid' => array_sum($paidBySale),
+                    'debt' => $debtTotal,
                     'overdue' => array_sum(array_column($overdue, 'remaining')),
                 ],
             ];

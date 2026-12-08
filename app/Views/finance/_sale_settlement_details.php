@@ -3,20 +3,17 @@
 use App\Models\FinanceReports;
 
 $money = static fn (mixed $amount): string => number_format((float) $amount, 2, ',', "\u{202F}") . "\u{00A0}₽";
-$saleDetails = ['Продажа №' . $sale['id'] . ' от ' . format_date($sale['sold_on'], 'd.m.Y'), $sale['seller_name']];
-if ($sale['contract_number']) {
-    $saleDetails[] = 'Договор ' . $sale['contract_number'];
-}
+$operationDate = static fn (array $entry): string => $entry['sold_on'] ?? $entry['due_on'] ?? $entry['paid_on'];
+$entries = array_merge($sales, $installments, $payments);
+// Keep sales before installments when their dates match.
+usort($entries, static fn (array $first, array $second): int =>
+    ($operationDate($second) <=> $operationDate($first))
+    ?: (isset($second['sold_on']) <=> isset($first['sold_on']))
+    ?: ($second['id'] <=> $first['id'])
+);
 ?>
 
-<div class="finance-settlement__sale">
-    <h3><?= e($sale['service_name']) ?></h3>
-    <p><?= e($sale['student_name']) ?> · <?= e(implode(' · ', $saleDetails)) ?></p>
-    <?php if ($sale['status'] === 'cancelled'): ?>
-        <span class="finance-pill finance-pill--neutral">Продажа отменена</span>
-    <?php endif; ?>
-    <?php if ($sale['notes']): ?><p><?= e($sale['notes']) ?></p><?php endif; ?>
-</div>
+<h3 class="finance-settlement__student"><?= e($studentName) ?></h3>
 
 <dl class="finance-settlement__totals">
     <?php foreach (['charged' => 'Всего начислено', 'paid' => 'Всего оплачено', 'debt' => 'Задолженность', 'overdue' => 'Просрочено'] as $key => $label): ?>
@@ -27,85 +24,84 @@ if ($sale['contract_number']) {
     <?php endforeach; ?>
 </dl>
 
-<section class="finance-settlement__section" aria-labelledby="finance-settlement-payments">
-    <h3 id="finance-settlement-payments">Полученные платежи</h3>
-    <?php if (!$payments): ?>
-        <p>Оплат по этой продаже пока нет.</p>
-    <?php else: ?>
-        <div class="finance-table-wrap finance-settlement__table">
-            <table class="finance-table" aria-labelledby="finance-settlement-payments">
-                <thead><tr>
-                    <th scope="col">Дата платежа</th>
-                    <th scope="col">Касса или счет</th>
-                    <th scope="col">Сотрудник</th>
-                    <th scope="col" class="finance-table__numeric">Сумма</th>
-                </tr></thead>
-                <tbody>
-                <?php foreach ($payments as $payment): ?>
-                    <tr>
-                        <td class="finance-table__date"><span class="finance-table__label" aria-hidden="true">Дата платежа</span><?= e(format_date($payment['paid_on'])) ?></td>
-                        <td>
-                            <span class="finance-table__label" aria-hidden="true">Касса или счет</span>
-                            <span class="finance-cell">
-                                <strong><?= e($payment['account_name']) ?></strong>
-                                <?php if ($payment['kind'] === 'refund'): ?><small>Возврат</small><?php endif; ?>
-                                <?php if ($payment['notes']): ?><small><?= e($payment['notes']) ?></small><?php endif; ?>
-                            </span>
-                        </td>
-                        <td><span class="finance-table__label" aria-hidden="true">Сотрудник</span><?= e($payment['actor_name']) ?></td>
+<section class="finance-settlement__section" aria-labelledby="finance-settlement-operations">
+    <h3 id="finance-settlement-operations">Продажи и платежи</h3>
+    <div class="finance-table-wrap finance-settlement__table">
+        <table class="finance-table" aria-labelledby="finance-settlement-operations">
+            <thead><tr>
+                <th scope="col">Дата операции</th>
+                <th scope="col" class="finance-table__numeric">Начислено</th>
+                <th scope="col" class="finance-table__numeric">По графику</th>
+                <th scope="col" class="finance-table__numeric">Получено</th>
+                <th scope="col">Детали</th>
+                <th scope="col" class="finance-table__employee">Сотрудник</th>
+            </tr></thead>
+            <tbody>
+            <?php foreach ($entries as $entry): ?>
+                <?php
+                $isSale = isset($entry['sold_on']);
+                $scheduled = isset($entry['due_on']);
+                $overdue = ($entry['report_status'] ?? null) === 'overdue';
+                $refund = ($entry['kind'] ?? null) === 'refund';
+                $date = $operationDate($entry);
+                $dateFormat = $isSale || $scheduled ? 'd.m.Y' : 'd.m.Y H:i';
+                ?>
+                <tr>
+                    <td class="finance-table__date">
+                        <span class="finance-table__label" aria-hidden="true">Дата операции</span>
+                        <time datetime="<?= e(str_replace(' ', 'T', $date)) ?>"><?= e(format_date($date, $dateFormat)) ?></time>
+                    </td>
+                    <?php if ($isSale): ?>
                         <td class="finance-table__numeric">
-                            <span class="finance-table__label" aria-hidden="true">Сумма</span>
-                            <strong class="finance-amount <?= $payment['kind'] === 'refund' ? 'finance-negative' : 'finance-positive' ?>"><?= e($money($payment['signed_amount'])) ?></strong>
+                            <span class="finance-table__label" aria-hidden="true">Начислено</span>
+                            <strong class="finance-amount"><?= e($money($entry['amount'])) ?></strong>
+                            <small class="finance-settlement__amount-detail">Оплачено <span class="finance-amount"><?= e($money($entry['paid_total'])) ?></span></small>
                         </td>
-                    </tr>
-                <?php endforeach; ?>
-                </tbody>
-            </table>
-        </div>
-    <?php endif; ?>
-</section>
-
-<section class="finance-settlement__section" aria-labelledby="finance-settlement-installments">
-    <h3 id="finance-settlement-installments">График оплат</h3>
-    <?php if (!$installments): ?>
-        <p>График оплат не задан.</p>
-    <?php else: ?>
-        <div class="finance-table-wrap finance-settlement__table">
-            <table class="finance-table" aria-labelledby="finance-settlement-installments">
-                <thead><tr>
-                    <th scope="col">Срок оплаты</th>
-                    <th scope="col">Статус</th>
-                    <th scope="col" class="finance-table__numeric">Взнос</th>
-                    <th scope="col" class="finance-table__numeric">Остаток</th>
-                </tr></thead>
-                <tbody>
-                <?php foreach ($installments as $installment): ?>
-                    <?php
-                    $status = $installment['report_status'];
-                    $tone = match ($status) {
-                        'paid' => 'green',
-                        'overdue' => 'red',
-                        default => 'blue',
-                    };
-                    ?>
-                    <tr>
-                        <td class="finance-table__date"><span class="finance-table__label" aria-hidden="true">Срок оплаты</span><?= e(format_date($installment['due_on'], 'd.m.Y')) ?></td>
-                        <td>
-                            <span class="finance-table__label" aria-hidden="true">Статус</span>
-                            <span class="finance-cell">
-                                <span class="finance-pill finance-pill--<?= e($tone) ?>"><i aria-hidden="true"></i><?= e(FinanceReports::PLAN_STATUSES[$status]) ?></span>
-                                <?php if ($installment['notes']): ?><small><?= e($installment['notes']) ?></small><?php endif; ?>
-                            </span>
-                        </td>
-                        <td class="finance-table__numeric"><span class="finance-table__label" aria-hidden="true">Взнос</span><span class="finance-amount"><?= e($money($installment['amount'])) ?></span></td>
+                        <td class="finance-table__blank"></td>
+                        <td class="finance-table__blank"></td>
+                    <?php elseif ($scheduled): ?>
+                        <td class="finance-table__blank"></td>
                         <td class="finance-table__numeric">
-                            <span class="finance-table__label" aria-hidden="true">Остаток</span>
-                            <strong class="finance-amount <?= $status === 'overdue' ? 'finance-negative' : '' ?>"><?= e($money($installment['remaining'])) ?></strong>
+                            <span class="finance-table__label" aria-hidden="true">По графику</span>
+                            <strong class="finance-amount finance-pill finance-pill--purple"><?= e($money($entry['amount'])) ?></strong>
+                            <small class="finance-settlement__amount-detail">Остаток <span class="finance-amount<?= $overdue ? ' finance-negative' : '' ?>"><?= e($money($entry['remaining'])) ?></span></small>
                         </td>
-                    </tr>
-                <?php endforeach; ?>
-                </tbody>
-            </table>
-        </div>
-    <?php endif; ?>
+                        <td class="finance-table__blank"></td>
+                    <?php else: ?>
+                        <td class="finance-table__blank"></td>
+                        <td class="finance-table__blank"></td>
+                        <td class="finance-table__numeric">
+                            <span class="finance-table__label" aria-hidden="true">Получено</span>
+                            <strong class="finance-amount finance-pill finance-pill--<?= $refund ? 'red' : 'green' ?>"><?= e($money($entry['signed_amount'])) ?></strong>
+                        </td>
+                    <?php endif; ?>
+                    <td class="finance-table__service">
+                        <span class="finance-table__label" aria-hidden="true">Детали</span>
+                        <span class="finance-cell">
+                            <?php if ($isSale): ?>
+                                <strong><?= e($entry['service_name']) ?></strong>
+                                <small>Продажа №<?= (int) $entry['id'] ?><?php if ($entry['contract_number']): ?> · Договор <?= e($entry['contract_number']) ?><?php endif; ?></small>
+                                <?php if ($entry['status'] === 'cancelled'): ?><span class="finance-pill finance-pill--neutral">Продажа отменена</span><?php endif; ?>
+                            <?php else: ?>
+                                <?php if ($scheduled): ?>
+                                    <strong<?= $overdue ? ' class="finance-negative"' : '' ?>><?= e(FinanceReports::PLAN_STATUSES[$entry['report_status']]) ?></strong>
+                                <?php else: ?>
+                                    <strong><?= e($entry['account_name']) ?></strong>
+                                    <?php if ($refund): ?><small>Возврат</small><?php endif; ?>
+                                <?php endif; ?>
+                                <small>Продажа №<?= (int) $entry['sale_id'] ?> · <?= e($entry['service_name']) ?></small>
+                            <?php endif; ?>
+                            <?php if ($entry['notes']): ?><small><?= e($entry['notes']) ?></small><?php endif; ?>
+                        </span>
+                    </td>
+                    <?php if ($scheduled): ?>
+                        <td class="finance-table__blank"></td>
+                    <?php else: ?>
+                        <td class="finance-table__employee"><span class="finance-table__label" aria-hidden="true">Сотрудник</span><?= e($isSale ? $entry['seller_name'] : $entry['actor_name']) ?></td>
+                    <?php endif; ?>
+                </tr>
+            <?php endforeach; ?>
+            </tbody>
+        </table>
+    </div>
 </section>

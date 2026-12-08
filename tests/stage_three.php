@@ -5,9 +5,11 @@ declare(strict_types=1);
 require dirname(__DIR__) . '/app/bootstrap.php';
 
 use App\Core\Database;
+use App\Core\View;
 use App\Models\Contract;
 use App\Models\EducationFinance;
 use App\Models\EducationCatalog;
+use App\Models\FinanceReports;
 use App\Models\SchoolCalendar;
 use App\Models\StudentProfile;
 use App\Models\StudyClass;
@@ -116,7 +118,29 @@ try {
     }
     stageThreeCheck($missingThresholdRejected, 'Balance hours without a payment threshold were silently discarded.');
     $kassaId = EducationFinance::saveKassa(['name' => 'Тестовая касса ' . $suffix, 'status' => 'active'], $actor->id);
-    $saleId = EducationFinance::createSale($student->id, ['contract_id' => $contractId, 'service_id' => $serviceId, 'amount' => '50000', 'sold_on' => $startsOn], $actor->id);
+    $saleData = ['contract_id' => $contractId, 'service_id' => $serviceId, 'amount' => '50000', 'sold_on' => $startsOn];
+    $schedule = [
+        ['due_on' => $startsOn, 'amount' => '20000.10'],
+        ['due_on' => '2098-02-01', 'amount' => '29999.90'],
+    ];
+    $saleId = EducationFinance::createSale($student->id, $saleData + ['installments' => $schedule], $actor->id);
+    $planned = FinanceReports::installments(['search' => '', 'date_from' => '', 'date_to' => '', 'page' => 1, 'sale' => $saleId])['rows'];
+    stageThreeCheck(array_column($planned, 'due_on') === array_column($schedule, 'due_on')
+        && array_column($planned, 'amount') === array_column($schedule, 'amount'), 'Planned payments did not include the new sale schedule.');
+    $settlements = FinanceReports::saleSettlements($saleId);
+    stageThreeCheck(array_column($settlements['installments'], 'id') === array_column($planned, 'id')
+        && $settlements['payments'] === [], 'Sale settlements did not show the schedule separately from receipts.');
+
+    $badSchedule = $schedule;
+    $badSchedule[1]['amount'] = '29999.89';
+    $invalidScheduleRejected = false;
+    try {
+        EducationFinance::createSale($student->id, $saleData + ['installments' => $badSchedule], $actor->id);
+    } catch (RuntimeException $exception) {
+        $invalidScheduleRejected = str_contains($exception->getMessage(), 'равняться сумме продажи');
+    }
+    stageThreeCheck($invalidScheduleRejected && count(EducationFinance::sales($student->id)) === 1,
+        'An invalid schedule did not roll back the new sale.');
     $progress = EducationFinance::contractBalanceProgress($student->id)[0]['balances'][$balanceTypeId];
     stageThreeCheck($progress['assigned'] === 6.0 && $progress['paid'] === 0.0, 'Hours were not assigned at sale before payment.');
     $invalidSaleRejected = false;
@@ -126,7 +150,7 @@ try {
     stageThreeCheck(EducationFinance::contractBalanceProgress($student->id)[0]['balances'][$balanceTypeId]['assigned'] === 6.0, 'Editing a service changed the sold allocation snapshot.');
     EducationFinance::changeUnpaidSale($student->id, $saleId, ['amount' => '50000', 'sold_on' => $startsOn, 'notes' => 'Updated']);
     stageThreeCheck(EducationFinance::sales($student->id)[0]['notes'] === 'Updated', 'Unpaid sale was not updated.');
-    $removableSale = EducationFinance::createSale($student->id, ['contract_id' => $contractId, 'service_id' => $serviceId, 'amount' => '50000', 'sold_on' => $startsOn], $actor->id);
+    $removableSale = EducationFinance::createSale($student->id, $saleData + ['installments' => $schedule], $actor->id);
     EducationFinance::changeUnpaidSale($student->id, $removableSale, null);
     stageThreeCheck(count(EducationFinance::sales($student->id)) === 1, 'Unpaid sale was not removed.');
     EducationFinance::createPayment($student->id, ['sale_id' => $saleId, 'kassa_id' => $kassaId, 'amount' => '20000', 'paid_on' => $startsOn . 'T09:00'], $actor->id);
@@ -198,6 +222,46 @@ try {
     EducationFinance::createPayment($student->id, ['sale_id' => $discountedSale, 'kassa_id' => $kassaId, 'amount' => '10000', 'paid_on' => $startsOn . 'T10:00'], $actor->id);
     $discountedProgress = EducationFinance::contractBalanceProgress($student->id)[0]['balances'][$balanceTypeId];
     stageThreeCheck($discountedProgress['assigned'] === 18.0 && $discountedProgress['paid'] === 18.0, 'Fully paid discounted sale did not count all purchased hours.');
+
+    $pastDue = date('Y-m-d', strtotime('-1 day'));
+    $secondContract = Contract::create([
+        'student_id' => $student->id, 'counterparty' => $student->fullName(),
+        'subject' => 'Дополнительный договор', 'signed_on' => $pastDue, 'status' => 'active',
+    ], $actor->id);
+    $thirdSale = EducationFinance::createSale($student->id, [
+        'contract_id' => $secondContract, 'service_id' => $serviceId, 'amount' => '3000.00', 'sold_on' => $pastDue,
+        'installments' => [['due_on' => $pastDue, 'amount' => '3000.00']],
+    ], $actor->id);
+    EducationFinance::createPayment($student->id, ['sale_id' => $thirdSale, 'kassa_id' => $kassaId, 'amount' => '500.00'], $actor->id);
+
+    $otherStudent = User::create([
+        'login' => 'stage3.other.' . $suffix, 'first_name' => 'Другой', 'last_name' => 'Курсант',
+        'role' => User::ROLE_STUDENT, 'password' => 'StageThree123!',
+    ], $actor->id);
+    $otherContract = Contract::create([
+        'student_id' => $otherStudent->id, 'counterparty' => $otherStudent->fullName(),
+        'subject' => 'Обучение в автошколе', 'signed_on' => $pastDue, 'status' => 'active',
+    ], $actor->id);
+    EducationFinance::createSale($otherStudent->id, ['contract_id' => $otherContract, 'service_id' => $serviceId], $actor->id);
+
+    $combined = FinanceReports::saleSettlements($saleId);
+    stageThreeCheck($combined === FinanceReports::saleSettlements($discountedSale)
+        && $combined === FinanceReports::saleSettlements($thirdSale), 'All three sales must open the same settlements.');
+    stageThreeCheck(count($combined['sales']) === 5 && count($combined['payments']) === 3
+        && count($combined['installments']) === 3, 'Settlements mixed in another student or missed sale records.');
+    stageThreeCheck($combined['totals'] === ['charged' => 63000.0, 'paid' => 30500.0, 'debt' => 32500.0, 'overdue' => 2500.0]
+        && (float) $combined['installments'][1]['remaining'] === 0.10, 'Settlements did not preserve each sale balance or exclude cancelled charges.');
+
+    ob_start();
+    View::render('finance/_sale_settlement_details', $combined, null);
+    $modal = (string) ob_get_clean();
+    preg_match_all('/<time datetime="([^"]+)"/', $modal, $operationDates);
+    $sortedDates = $operationDates[1];
+    rsort($sortedDates, SORT_STRING);
+    stageThreeCheck(substr_count($modal, '<table ') === 1 && count($sortedDates) === 11
+        && $operationDates[1] === $sortedDates, 'Sales, installments and receipts must share one table ordered newest first.');
+    stageThreeCheck(substr_count($modal, 'finance-pill--purple') === 3 && substr_count($modal, 'finance-pill--green') === 3
+        && str_contains($modal, 'Продажа №' . $thirdSale . ' · '), 'The modal did not render payments with their sale references.');
 
     echo "PASS stage-three-classes-students-payments-calendar\n";
 } finally {

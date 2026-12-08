@@ -2196,6 +2196,9 @@
         const wizard = qs('#saleWizard');
         const form = qs('#saleWizardForm');
         const trigger = qs('#studentSalesOpen');
+        const installmentDate = qs('[data-installment-date]', form);
+        const installmentAmount = qs('[data-installment-amount]', form);
+        const finishButton = qs('[data-sale-finish]', form);
         let studentId = '', selected = null, step = 0, installments = [];
         const money = (value) => new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 }).format(Number(value) || 0) + ' ₽';
         const cell = (row, value) => { const td = document.createElement('td'); td.textContent = value; row.append(td); };
@@ -2232,16 +2235,62 @@
             if (!rows.children.length) { const row = document.createElement('tr'); const td = document.createElement('td'); td.colSpan = 3; td.textContent = 'Услуги не найдены'; row.append(td); rows.append(row); }
         }
         function renderInstallments() {
-            const rows = qs('[data-installment-rows]', form); rows.replaceChildren(); installments.forEach((item, index) => { const row = document.createElement('tr'); cell(row, item.date); cell(row, money(item.amount)); const td = document.createElement('td'); const button = document.createElement('button'); button.type = 'button'; button.className = 'button button--ghost'; button.textContent = 'Удалить'; button.addEventListener('click', () => { installments.splice(index, 1); renderInstallments(); }); td.append(button); row.append(td); rows.append(row); });
+            const rows = qs('[data-installment-rows]', form);
+            rows.replaceChildren();
+            installments.forEach((item, index) => {
+                const row = document.createElement('tr');
+                cell(row, item.due_on);
+                cell(row, money(item.amount));
+                const actions = document.createElement('td');
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'button button--ghost';
+                button.textContent = 'Удалить';
+                button.addEventListener('click', () => {
+                    installments.splice(index, 1);
+                    renderInstallments();
+                    error();
+                });
+                actions.append(button);
+                row.append(actions);
+                rows.append(row);
+            });
         }
         function renderStep() {
             qsa('[data-sale-step]', form).forEach(el => { el.hidden = Number(el.dataset.saleStep) !== step; });
             qsa('.sale-progress span', wizard).forEach((el, i) => el.classList.toggle('is-active', i === step));
-            qs('[data-sale-back]', form).hidden = step === 0; qs('[data-sale-next]', form).hidden = step === 4; qs('[data-sale-finish]', form).hidden = step !== 4; error();
+            qs('[data-sale-back]', form).hidden = step === 0;
+            qs('[data-sale-next]', form).hidden = step === 4;
+            finishButton.hidden = step !== 4;
+            installmentDate.disabled = installmentAmount.disabled = step !== 2;
+            error();
             if (step === 3) { const head = qs('[data-allocation-head]', form), rows = qs('[data-allocation-rows]', form); head.replaceChildren(); rows.replaceChildren(); const allocations = details(selected).allocations || []; const balances = data.balances.filter(b => allocations.some(item => Number(item.balances?.[b.id] || 0) > 0)); const hr = document.createElement('tr'); const amountHeading = document.createElement('th'); amountHeading.textContent = 'Сумма оплаты'; hr.append(amountHeading); balances.forEach(b => { const th = document.createElement('th'), label = document.createElement('span'); th.title = b.name; label.className = 'balance-code'; label.style.setProperty('--chip-color', b.color); label.textContent = b.code; th.append(label); hr.append(th); }); head.append(hr); allocations.forEach(item => { const row = document.createElement('tr'); cell(row, money(item.amount)); balances.forEach(b => cell(row, item.balances?.[b.id] ?? '—')); rows.append(row); }); if (!allocations.length) { const row = document.createElement('tr'), td = document.createElement('td'); td.colSpan = balances.length + 1; td.textContent = 'Для этой услуги схема начислений не настроена.'; row.append(td); rows.append(row); } }
             if (step === 4) { const review = qs('[data-sale-review]', form); review.replaceChildren(); [`Услуга: ${selected.name}`, `Дата продажи: ${form.elements.sold_on.value}`, `Стоимость: ${money(qs('[data-sale-amount]', form).value)}`, 'После завершения продажи можно принять оплату в карточке курсанта.'].forEach(t => { const p = document.createElement('div'); p.textContent = t; review.append(p); }); }
         }
-        qs('[data-sale-start]').addEventListener('click', () => { form.reset(); selected = null; installments = []; step = 0; const contractSelect = qs('[data-sale-contract]', form); contractSelect.replaceChildren(); const placeholder = document.createElement('option'); placeholder.value = ''; placeholder.textContent = 'Выберите договор'; contractSelect.append(placeholder); (data.contracts[studentId] || []).filter(contract => contract.status === 'active').forEach(contract => { const option = document.createElement('option'); option.value = contract.id; option.textContent = `№ ${contract.contract_number}`; contractSelect.append(option); }); if (contractSelect.options.length === 2) contractSelect.selectedIndex = 1; renderServices(); renderInstallments(); renderStep(); openDialog(wizard); });
+        qs('[data-sale-start]').addEventListener('click', () => {
+            form.reset();
+            setFormLoading(form, false, finishButton);
+            selected = null;
+            installments = [];
+            step = 0;
+            const contractSelect = qs('[data-sale-contract]', form);
+            contractSelect.replaceChildren();
+            const placeholder = document.createElement('option');
+            placeholder.value = '';
+            placeholder.textContent = 'Выберите договор';
+            contractSelect.append(placeholder);
+            (data.contracts[studentId] || []).filter(contract => contract.status === 'active').forEach(contract => {
+                const option = document.createElement('option');
+                option.value = contract.id;
+                option.textContent = `№ ${contract.contract_number}`;
+                contractSelect.append(option);
+            });
+            if (contractSelect.options.length === 2) contractSelect.selectedIndex = 1;
+            renderServices();
+            renderInstallments();
+            renderStep();
+            openDialog(wizard);
+        });
         qsa('[data-sale-direct]').forEach(button => button.addEventListener('click', () => {
             studentId = button.dataset.studentId;
             qsa('[data-sales-student]').forEach(el => { el.textContent = button.dataset.studentName; });
@@ -2260,7 +2309,30 @@
             }
             step++; renderStep();
         });
-        qs('[data-installment-add]', form).addEventListener('click', () => { const date = qs('[data-installment-date]', form), amount = qs('[data-installment-amount]', form); if (!date.value || !amount.validity.valid || Number(amount.value) <= 0) return error('Укажите дату и сумму этапа.'); installments.push({ date: date.value, amount: amount.value }); date.value = ''; amount.value = ''; error(); renderInstallments(); });
+        qs('[data-installment-add]', form).addEventListener('click', () => {
+            const amount = Number(installmentAmount.value);
+            if (!installmentDate.value || !installmentAmount.validity.valid || amount <= 0) {
+                return error('Укажите дату и сумму этапа.');
+            }
+            installments.push({ due_on: installmentDate.value, amount: amount.toFixed(2) });
+            installmentDate.value = '';
+            installmentAmount.value = '';
+            error();
+            renderInstallments();
+        });
+        form.addEventListener('formdata', ({ formData }) => {
+            installments.forEach(({ due_on, amount }, index) => {
+                formData.set(`installments[${index}][due_on]`, due_on);
+                formData.set(`installments[${index}][amount]`, amount);
+            });
+        });
+        form.addEventListener('submit', (event) => {
+            if (step !== 4 || finishButton.disabled) {
+                event.preventDefault();
+                return;
+            }
+            setFormLoading(form, true, finishButton);
+        });
     }
 
 })();

@@ -145,7 +145,7 @@ $rowCount = (int) $metrics['row_count'];
     <?php if ($section === 'sales'): ?>
         <?php foreach ([
             'finance-sale-profile' => ['Профиль курсанта', 'finance-sale-profile'],
-            'finance-sale-settlements' => ['Расчеты по продаже', 'finance-settlement'],
+            'finance-sale-settlements' => ['Расчеты по курсанту', 'finance-settlement'],
         ] as $dialogId => [$dialogTitle, $dialogClass]): ?>
             <dialog class="modal <?= e($dialogClass) ?>" id="<?= e($dialogId) ?>" aria-labelledby="<?= e($dialogId) ?>-title">
                 <div class="modal__surface">

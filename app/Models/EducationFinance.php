@@ -216,26 +216,63 @@ final class EducationFinance
         }
         $contractId = (int) ($data['contract_id'] ?? 0);
         if ($contractId < 1) throw new RuntimeException('Выберите договор для продажи услуги.');
-        $check = Database::connection()->prepare('SELECT id FROM crm_contracts WHERE id = :id AND student_id = :student_id AND deleted_at IS NULL AND status = "active"');
+        $installments = $data['installments'] ?? [];
+        if (!is_array($installments) || !array_is_list($installments)) {
+            throw new RuntimeException('Проверьте график платежей.');
+        }
+
+        $pdo = Database::connection();
+        $check = $pdo->prepare('SELECT id FROM crm_contracts WHERE id = :id AND student_id = :student_id AND deleted_at IS NULL AND status = "active"');
         $check->execute(['id' => $contractId, 'student_id' => $studentId]);
         if (!$check->fetchColumn()) throw new RuntimeException('Выберите действующий договор этого курсанта.');
         $soldOn = self::date($data['sold_on'] ?? null) ?: date('Y-m-d');
-        $stmt = Database::connection()->prepare(
-            'INSERT INTO student_sales (student_id, contract_id, service_id, service_name, service_data, amount, sold_on, notes, sold_by)
-             VALUES (:student_id, :contract_id, :service_id, :service_name, :service_data, :amount, :sold_on, :notes, :sold_by)'
-        );
-        $stmt->execute([
-            'student_id' => $studentId,
-            'contract_id' => $contractId,
-            'service_id' => (int) $service['id'],
-            'service_name' => (string) $service['name'],
-            'service_data' => $service['service_data'],
-            'amount' => $amount,
-            'sold_on' => $soldOn,
-            'notes' => self::nullable($data['notes'] ?? null),
-            'sold_by' => $userId,
-        ]);
-        return (int) Database::connection()->lastInsertId();
+
+        $ownsTransaction = !$pdo->inTransaction();
+        $ownsTransaction ? $pdo->beginTransaction() : $pdo->exec('SAVEPOINT create_sale');
+        try {
+            $stmt = $pdo->prepare(
+                'INSERT INTO student_sales (student_id, contract_id, service_id, service_name, service_data, amount, sold_on, notes, sold_by)
+                 VALUES (:student_id, :contract_id, :service_id, :service_name, :service_data, :amount, :sold_on, :notes, :sold_by)'
+            );
+            $stmt->execute([
+                'student_id' => $studentId,
+                'contract_id' => $contractId,
+                'service_id' => (int) $service['id'],
+                'service_name' => (string) $service['name'],
+                'service_data' => $service['service_data'],
+                'amount' => $amount,
+                'sold_on' => $soldOn,
+                'notes' => self::nullable($data['notes'] ?? null),
+                'sold_by' => $userId,
+            ]);
+            $saleId = (int) $pdo->lastInsertId();
+            foreach ($installments as $installment) {
+                if (!is_array($installment)) {
+                    throw new RuntimeException('Проверьте график платежей.');
+                }
+                Finance::saveInstallment([
+                    'sale_id' => $saleId,
+                    'due_on' => $installment['due_on'] ?? null,
+                    'amount' => $installment['amount'] ?? null,
+                ], $userId, null);
+            }
+            if ($installments && round(Finance::scheduledTotal($saleId) * 100) !== round((float) $amount * 100)) {
+                throw new RuntimeException('Сумма этапов оплаты должна равняться сумме продажи.');
+            }
+
+            $ownsTransaction ? $pdo->commit() : $pdo->exec('RELEASE SAVEPOINT create_sale');
+            return $saleId;
+        } catch (\Throwable $exception) {
+            if ($pdo->inTransaction()) {
+                if ($ownsTransaction) {
+                    $pdo->rollBack();
+                } else {
+                    $pdo->exec('ROLLBACK TO SAVEPOINT create_sale');
+                    $pdo->exec('RELEASE SAVEPOINT create_sale');
+                }
+            }
+            throw $exception;
+        }
     }
 
     public static function linkLegacySaleToContract(int $studentId, int $saleId, int $contractId, ?User $actor = null): void
